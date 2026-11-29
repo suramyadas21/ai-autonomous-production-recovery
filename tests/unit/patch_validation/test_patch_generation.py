@@ -560,7 +560,7 @@ async def test_malformed_provider_output_is_rejected_and_failed_status_persisted
 
         async def generate_patch(self, request):
             return {
-                "patch_diff": "credential=synthetic-secret",
+                "patch_diff": "credential=SYN_SENTINEL",
                 "source_revision": request.source_revision,
             }
 
@@ -576,7 +576,7 @@ async def test_malformed_provider_output_is_rejected_and_failed_status_persisted
 
     assert response.status_code == 502
     assert response.json()["error"]["message"] == "AI provider returned an invalid patch proposal"
-    assert "synthetic-secret" not in response.text
+    assert "SYN_SENTINEL" not in response.text
     patches = await PatchProposalRepository(patch_client[1]).list_by_incident(INCIDENT_ID)
     assert patches[0].generation_status.value == "FAILED"
     assert patches[0].status.value == "FAILED"
@@ -590,7 +590,7 @@ async def test_initial_persistence_failure_prevents_provider_invocation(
     client, session = patch_client
 
     async def fail_create(*args, **kwargs):
-        raise RuntimeError("credential=synthetic-secret")
+        raise RuntimeError("credential=SYN_SENTINEL")
 
     monkeypatch.setattr(PatchProposalRepository, "create", fail_create)
     monkeypatch.setattr(
@@ -604,7 +604,7 @@ async def test_initial_persistence_failure_prevents_provider_invocation(
     )
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "PATCH_PERSISTENCE_FAILED"
-    assert "synthetic-secret" not in response.text
+    assert "SYN_SENTINEL" not in response.text
     record = await PatchGenerationIdempotencyRepository(session).get(
         HEADERS["Idempotency-Key"]
     )
@@ -808,7 +808,7 @@ async def test_success_persistence_failure_keeps_only_in_progress_proposal(
         nonlocal commit_count
         commit_count += 1
         if commit_count == 4:
-            raise RuntimeError("provider response=synthetic-secret")
+            raise RuntimeError("provider response=SYN_SENTINEL")
         await original_commit()
 
     monkeypatch.setattr(session, "commit", fail_completed_commit)
@@ -819,7 +819,7 @@ async def test_success_persistence_failure_keeps_only_in_progress_proposal(
     )
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "PATCH_PERSISTENCE_FAILED"
-    assert "synthetic-secret" not in response.text
+    assert "SYN_SENTINEL" not in response.text
 
     monkeypatch.setattr(session, "commit", original_commit)
     latest = await PatchProposalRepository(session).get_latest_version(INCIDENT_ID)
@@ -846,13 +846,13 @@ async def test_success_persistence_failure_keeps_only_in_progress_proposal(
     ("provider_error", "expected_status", "expected_code", "expected_message"),
     [
         (
-            PatchProviderTimeoutError("api_key=synthetic-secret"),
+            PatchProviderTimeoutError("api_key=SYN_SENTINEL"),
             503,
             "PATCH_PROVIDER_TIMEOUT",
             "AI provider timed out",
         ),
         (
-            PatchProviderUnavailableError("api_key=synthetic-secret"),
+            PatchProviderUnavailableError("api_key=SYN_SENTINEL"),
             503,
             "PATCH_PROVIDER_UNAVAILABLE",
             "AI provider unavailable",
@@ -892,7 +892,7 @@ async def test_provider_failures_are_safe_and_persist_failed_status(
     assert response.status_code == expected_status
     assert response.json()["error"]["code"] == expected_code
     assert response.json()["error"]["message"] == expected_message
-    assert "synthetic-secret" not in response.text
+    assert "SYN_SENTINEL" not in response.text
     replay = await client.post(
         f"/api/v1/incidents/{INCIDENT_ID}/patches",
         headers={**HEADERS, "X-Request-ID": "patch-replay-request"},

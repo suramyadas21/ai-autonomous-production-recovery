@@ -32,12 +32,12 @@ def sensitive_payload() -> dict:
     return {
         "route": "/dashboard",
         "message": "TypeError at Dashboard.tsx:42",
-        "api_key": "test-api-key-value",
+        "api_key": "KEY_SENTINEL",
         "authorization": "Bearer test-bearer-value",
-        "password": "test-password-value",
-        "database_url": "postgresql://test-user:test-db-password@db.example/testdb",
+        "password": "PASS_SENTINEL",
+        "database_url": "postgresql://test-user:DB_SENTINEL@db.example/testdb",
         "aws_access_key_id": "AKIATESTTESTTESTTEST",
-        "aws_secret_access_key": "test-aws-secret-value",
+        "aws_secret_access_key": "AWS_SENTINEL",
     }
 
 
@@ -54,12 +54,12 @@ def test_common_sensitive_keys_are_redacted():
     assert_markers_redacted(
         redacted,
         (
-            "test-api-key-value",
+            "KEY_SENTINEL",
             "test-bearer-value",
-            "test-password-value",
-            "test-db-password",
+            "PASS_SENTINEL",
+            "DB_SENTINEL",
             "AKIATESTTESTTESTTEST",
-            "test-aws-secret-value",
+            "AWS_SENTINEL",
         ),
     )
 
@@ -67,15 +67,15 @@ def test_common_sensitive_keys_are_redacted():
 def test_bearer_connection_string_and_embedded_key_values_are_redacted():
     text = (
         "Request failed: authorization=Bearer test-bearer-value; "
-        "database=postgresql://test-user:test-db-password@db.example/testdb; "
-        "api_key=test-api-key-value"
+        "database=postgresql://test-user:DB_SENTINEL@db.example/testdb; "
+        "api_key=KEY_SENTINEL"
     )
 
     redacted = redact_sensitive_values(text)
 
     assert_markers_redacted(
         redacted,
-        ("test-bearer-value", "test-db-password", "test-api-key-value"),
+        ("test-bearer-value", "DB_SENTINEL", "KEY_SENTINEL"),
     )
     assert "Request failed" in redacted
 
@@ -90,7 +90,7 @@ def test_evidence_collector_gathers_incident_and_persisted_evidence():
                 evidence_metadata=sensitive_payload(),
             )
         ],
-        inline_evidence={"route": "/dashboard", "password": "test-password-value"},
+        inline_evidence={"route": "/dashboard", "password": "PASS_SENTINEL"},
         source_revision="test-revision",
     )
 
@@ -98,7 +98,7 @@ def test_evidence_collector_gathers_incident_and_persisted_evidence():
     assert request.source_revision == "test-revision"
     assert request.evidence is not None
     assert request.evidence["inline"]["route"] == "/dashboard"
-    assert_markers_redacted(request.evidence, ("test-password-value",))
+    assert_markers_redacted(request.evidence, ("PASS_SENTINEL",))
     assert request.evidence["persisted"][0]["metadata"]["message"] == "TypeError at Dashboard.tsx:42"
 
 
@@ -117,7 +117,7 @@ async def test_mock_provider_receives_sanitized_evidence():
     assert evidence is not None
     assert evidence["inline"]["route"] == "/dashboard"
     assert evidence["inline"]["message"] == "TypeError at Dashboard.tsx:42"
-    assert_markers_redacted(evidence, ("test-api-key-value",))
+    assert_markers_redacted(evidence, ("KEY_SENTINEL",))
 
 
 class FakeCompletions:
@@ -161,12 +161,12 @@ async def test_openai_provider_receives_sanitized_evidence():
     assert_markers_redacted(
         prompt_text,
         (
-            "test-api-key-value",
+            "KEY_SENTINEL",
             "test-bearer-value",
-            "test-password-value",
-            "test-db-password",
+            "PASS_SENTINEL",
+            "DB_SENTINEL",
             "AKIATESTTESTTESTTEST",
-            "test-aws-secret-value",
+            "AWS_SENTINEL",
         ),
     )
     assert "[REDACTED]" in prompt_text
@@ -411,7 +411,7 @@ def test_provider_settings_use_requested_environment_names(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_both_provider_boundaries_receive_all_fields_sanitized():
-    marker = "synthetic-top-level-secret"
+    marker = "TOP_SENTINEL"
     request = make_investigation_input(
         incident_id=f"incident api_key={marker}",
         application_name=f"app password={marker}",
@@ -430,12 +430,12 @@ async def test_both_provider_boundaries_receive_all_fields_sanitized():
         mock_provider.last_sanitized_request.model_dump(mode="json"),
         (
             marker,
-            "test-api-key-value",
+            "KEY_SENTINEL",
             "test-bearer-value",
-            "test-password-value",
-            "test-db-password",
+            "PASS_SENTINEL",
+            "DB_SENTINEL",
             "AKIATESTTESTTESTTEST",
-            "test-aws-secret-value",
+            "AWS_SENTINEL",
         ),
     )
     assert mock_provider.last_sanitized_request.correlation_id is None
@@ -453,12 +453,12 @@ async def test_both_provider_boundaries_receive_all_fields_sanitized():
         (
             marker,
             "correlation-context-not-for-model",
-            "test-api-key-value",
+            "KEY_SENTINEL",
             "test-bearer-value",
-            "test-password-value",
-            "test-db-password",
+            "PASS_SENTINEL",
+            "DB_SENTINEL",
             "AKIATESTTESTTESTTEST",
-            "test-aws-secret-value",
+            "AWS_SENTINEL",
         ),
     )
     assert "failed on /src/view.py:42" in completions.last_payload["messages"][-1]["content"]

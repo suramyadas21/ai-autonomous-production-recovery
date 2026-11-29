@@ -193,7 +193,17 @@ class AppSettings(BaseSettings):
     # Workspace
     validation_workspace: str = Field(default="./validation-workspace")
     execution_workspace: str = Field(default="./recovery-workspace")
-
+    # Operator-only source resolver settings. The repository path is never
+    # accepted from API callers and must be configured in the trusted resolver.
+    validation_source_repository_path: str = Field(
+        default="", validation_alias="VALIDATION_SOURCE_REPOSITORY_PATH"
+    )
+    validation_source_allowlisted_refs: str = Field(
+        default="", validation_alias="VALIDATION_SOURCE_ALLOWLISTED_REFS"
+    )
+    validation_source_snapshot_parent: str = Field(
+        default="", validation_alias="VALIDATION_SOURCE_SNAPSHOT_PARENT"
+    )
     # Idempotency retention (architecture-design.md §7.5)
     idempotency_retention_seconds: int = Field(
         default=86400,

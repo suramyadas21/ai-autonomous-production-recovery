@@ -124,12 +124,12 @@ async def test_openai_patch_provider_maps_timeout_without_exposing_exception():
     provider = OpenAIPatchProvider(
         api_key="test-only-key",
         model="test-model",
-        client=FakeClient(error=TimeoutError("api_key=synthetic-secret")),
+        client=FakeClient(error=TimeoutError("api_key=SYN_SENTINEL")),
     )
 
     with pytest.raises(PatchProviderTimeoutError) as error:
         await provider.generate_patch(make_request())
-    assert "synthetic-secret" not in str(error.value)
+    assert "SYN_SENTINEL" not in str(error.value)
 
 
 def test_provider_factory_uses_configured_mock_or_openai_adapter():

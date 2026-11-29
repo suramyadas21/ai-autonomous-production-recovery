@@ -53,7 +53,7 @@ def investigation_request_body(source_revision: str | None = None) -> dict:
                 "evidence_reference": "console log",
                 "evidence_metadata": {
                     "route": "/dashboard",
-                    "api_key": "test-only-evidence-secret",
+                    "api_key": "EVIDENCE_SENTINEL",
                 },
             }
         ],
@@ -349,13 +349,13 @@ async def test_provider_failure_is_safe(
 
     assert response.status_code == 503
     assert "test-provider-secret" not in response.text
-    assert "test-only-evidence-secret" not in response.text
+    assert "EVIDENCE_SENTINEL" not in response.text
     attempt = (await db_session.execute(select(InvestigationAttempt))).scalar_one()
     assert attempt.status == InvestigationAttemptStatus.FAILED
     assert attempt.failure_category == InvestigationFailureCategory.PROVIDER_UNAVAILABLE
     assert attempt.failure_message == "AI provider unavailable"
     assert "test-provider-secret" not in str(attempt.failure_message)
-    assert "test-only-evidence-secret" not in str(attempt.failure_message)
+    assert "EVIDENCE_SENTINEL" not in str(attempt.failure_message)
 
 
 @pytest.mark.asyncio
@@ -389,7 +389,7 @@ async def test_invalid_provider_response_is_rejected_without_leaking_payload(
 @pytest.mark.parametrize(
     ("error", "category"),
     [
-        (AIProviderTimeoutError("timeout credential=synthetic-secret"), InvestigationFailureCategory.PROVIDER_TIMEOUT),
+        (AIProviderTimeoutError("timeout credential=SYN_SENTINEL"), InvestigationFailureCategory.PROVIDER_TIMEOUT),
         (AIProviderUnavailableError("unavailable raw-secret"), InvestigationFailureCategory.PROVIDER_UNAVAILABLE),
         (AIProviderResponseError("raw response synthetic-output"), InvestigationFailureCategory.INVALID_RESPONSE),
     ],
@@ -416,7 +416,7 @@ async def test_provider_error_categories_are_durable_and_safe(
     )
 
     assert response.status_code in {502, 503}
-    assert "synthetic-secret" not in response.text
+    assert "SYN_SENTINEL" not in response.text
     assert "raw-secret" not in response.text
     assert "synthetic-output" not in response.text
     attempt = (await db_session.execute(select(InvestigationAttempt))).scalar_one()
@@ -466,7 +466,7 @@ async def test_database_persistence_failure_is_safe(
 
     assert response.status_code == 500
     assert "test-only-database-error-secret" not in response.text
-    assert "test-only-evidence-secret" not in response.text
+    assert "EVIDENCE_SENTINEL" not in response.text
 
 
 @pytest.mark.asyncio
@@ -685,7 +685,7 @@ async def test_failure_records_exclude_provider_secrets_and_raw_evidence(
     db_session: AsyncSession, monkeypatch, investigation_client: AsyncClient
 ):
     async def fail(request):
-        raise RuntimeError("credential=synthetic-provider-secret")
+        raise RuntimeError("credential=PROV_SENTINEL")
 
     monkeypatch.setattr(
         "ai_investigation.routers.create_investigation_provider",
@@ -709,8 +709,8 @@ async def test_failure_records_exclude_provider_secrets_and_raw_evidence(
             "model": attempt.model_name,
         }
     )
-    assert "synthetic-provider-secret" not in persisted_failure
-    assert "test-only-evidence-secret" not in persisted_failure
+    assert "PROV_SENTINEL" not in persisted_failure
+    assert "EVIDENCE_SENTINEL" not in persisted_failure
     assert attempt.failure_message == "AI provider unavailable"
 
 
