@@ -13,6 +13,15 @@ from shared.config import get_settings
 from shared.db.base import Base
 from shared.db.session import create_engine, create_engine_from_url, create_session_factory
 
+# Cross-service model registration (module level, not inside the lifespan).
+# Investigation and InvestigationAttempt both declare ForeignKey("incidents.id"),
+# which references the incidents table defined in core_api.db.models. Without
+# this import, Base.metadata lacks the incidents table and SQLAlchemy raises
+# NoReferencedTableError during flush. Only core_api is required — the AI
+# Investigation models have no foreign keys to orchestrator or patch tables.
+import core_api.db.models  # noqa: F401 — registers the incidents table
+import ai_investigation.db.models  # noqa: F401 — registers own tables
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -21,8 +30,6 @@ async def lifespan(app: FastAPI):
         engine = create_engine_from_url(settings.database_url, echo=settings.db.echo)
     else:
         engine = create_engine(settings.db)
-
-    import ai_investigation.db.models  # noqa: F401
 
     async with engine.begin() as connection:
         if settings.database_url:

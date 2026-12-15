@@ -1,0 +1,1 @@
+"""Isolated validation worker service."""

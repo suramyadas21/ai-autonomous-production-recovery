@@ -47,9 +47,22 @@ class IncidentRepository(BaseRepository[Incident]):
         )
 
     async def list_by_status(self, status: str, limit: int = 50) -> list[Incident]:
-        """List incidents by workflow status."""
+        """List incidents by workflow status, newest first."""
         result = await self._session.execute(
-            select(Incident).where(Incident.status == status).limit(limit)
+            select(Incident)
+            .where(Incident.status == status)
+            .order_by(Incident.created_at.desc(), Incident.id.desc())
+            .limit(limit)
+        )
+        return list(result.scalars().all())
+
+    async def list_all(self, limit: int = 100, offset: int = 0) -> list[Incident]:
+        """List incidents by creation timestamp, newest first."""
+        result = await self._session.execute(
+            select(Incident)
+            .order_by(Incident.created_at.desc(), Incident.id.desc())
+            .limit(limit)
+            .offset(offset)
         )
         return list(result.scalars().all())
 

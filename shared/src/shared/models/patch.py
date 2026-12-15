@@ -16,7 +16,8 @@ class PatchStatus(str, Enum):
     """Overall patch proposal status."""
 
     GENERATING = "GENERATING"
-    PROPOSED = "PROPOSED"
+    AWAITING_APPROVAL = "AWAITING_APPROVAL"
+    PROPOSED = "PROPOSED"  # Legacy persisted value; new proposals use AWAITING_APPROVAL.
     VALIDATED = "VALIDATED"
     APPROVED = "APPROVED"
     REJECTED = "REJECTED"

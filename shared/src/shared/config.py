@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from typing import Optional
+from urllib.parse import urlsplit
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -129,6 +130,7 @@ class AppSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore",
+        populate_by_name=True,
     )
 
     # Operating mode — Human-Approved is the default (design.md §6.4).
@@ -169,6 +171,10 @@ class AppSettings(BaseSettings):
         default="http://127.0.0.1:8003",
         validation_alias="PATCH_VALIDATION_URL",
     )
+    recovery_orchestrator_url: str = Field(
+        default="http://127.0.0.1:8001",
+        validation_alias="RECOVERY_ORCHESTRATOR_URL",
+    )
     core_api_recovery_orchestrator_credential: str = Field(
         default="",
         validation_alias="CORE_API_KEY_RECOVERY_ORCHESTRATOR",
@@ -204,6 +210,15 @@ class AppSettings(BaseSettings):
     validation_source_snapshot_parent: str = Field(
         default="", validation_alias="VALIDATION_SOURCE_SNAPSHOT_PARENT"
     )
+    validation_worker_url: str = Field(
+        default="", validation_alias="VALIDATION_WORKER_URL"
+    )
+    validation_worker_token: str = Field(
+        default="", validation_alias="VALIDATION_WORKER_TOKEN"
+    )
+    validation_worker_timeout_seconds: int = Field(
+        default=900, ge=1, le=3600, validation_alias="VALIDATION_WORKER_TIMEOUT_SECONDS"
+    )
     # Idempotency retention (architecture-design.md §7.5)
     idempotency_retention_seconds: int = Field(
         default=86400,
@@ -211,6 +226,34 @@ class AppSettings(BaseSettings):
         description=(
             "Seconds an IdempotencyRecord is retained before it may be purged. "
             "IDEMPOTENCY_RETENTION_SECONDS environment variable."
+        ),
+    )
+    # SME 2026 demo file paths (optional, only used when AI_PROVIDER=mock and demo files are configured)
+    demo_investigation_output_file: str = Field(
+        default="",
+        validation_alias="DEMO_INVESTIGATION_OUTPUT_FILE",
+        description=(
+            "Path to JSON file containing preconfigured InvestigationOutput for demo. "
+            "When set and AI_PROVIDER=mock, the mock provider reads structured findings from this file. "
+            "Leave empty for normal mock provider behavior."
+        ),
+    )
+    demo_patch_fixed_file: str = Field(
+        default="",
+        validation_alias="DEMO_PATCH_FIXED_FILE",
+        description=(
+            "Path to fixed source file for demo patch generation. "
+            "When set and AI_PROVIDER=mock, the mock patch provider generates a real unified diff "
+            "from buggy→fixed content. Leave empty for normal mock provider behavior."
+        ),
+    )
+    demo_patch_target_path: str = Field(
+        default="",
+        validation_alias="DEMO_PATCH_TARGET_PATH",
+        description=(
+            "Relative path of the file to patch in the demo (e.g. 'src/lib/dashboard-data.mjs'). "
+            "Required when DEMO_PATCH_FIXED_FILE is set. This path is used in the diff header "
+            "and must match the file path in the baseline project."
         ),
     )
     patch_generation_processing_lease_seconds: int = Field(
@@ -252,6 +295,21 @@ class AppSettings(BaseSettings):
                 "AI_PROVIDER=openai requires AI_OPENAI_API_KEY to be set. "
                 "Use AI_PROVIDER=mock for testing without real credentials."
             )
+        worker_url = self.validation_worker_url
+        if worker_url:
+            try:
+                parsed = urlsplit(worker_url)
+                valid = (
+                    parsed.scheme == "https" and parsed.hostname is not None
+                    and parsed.username is None and parsed.password is None
+                    and not parsed.query and not parsed.fragment
+                )
+                if valid:
+                    parsed.port
+            except ValueError:
+                valid = False
+            if not valid:
+                raise ValueError("VALIDATION_WORKER_URL must be an HTTPS URL without embedded credentials")
         return self
 
 

@@ -53,7 +53,7 @@ def _proposal(**context) -> PatchGenerationResult:
         patch_version=1,
         source_revision="source-rev-1",
         generation_status="COMPLETED",
-        status="PROPOSED",
+        status="AWAITING_APPROVAL",
         description="Handle empty collections",
         patch_diff="diff --git a/src/app.py b/src/app.py\n...",
         risk_level="LOW",
@@ -123,7 +123,7 @@ async def test_patch_workflow_reads_findings_and_dispatches_authenticated_propos
         )
 
     assert response.status_code == 201
-    assert response.json()["status"] == "PROPOSED"
+    assert response.json()["status"] == "AWAITING_APPROVAL"
     assert response.json()["patch_id"] == "9a000000-0000-4000-8000-000000000003"
     assert investigation_client.context == {
         "request_id": "patch-workflow-request-1",

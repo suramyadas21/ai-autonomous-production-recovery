@@ -6,8 +6,11 @@ is represented in InvestigationInput or the investigation request API.
 
 from __future__ import annotations
 
+import json
+import logging
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 
 from ai_investigation.evidence import sanitize_investigation_input
 from ai_investigation.providers.base import AIInvestigationProvider
@@ -16,6 +19,8 @@ from ai_investigation.providers.exceptions import (
     AIProviderUnavailableError,
 )
 from ai_investigation.schemas import InvestigationInput, InvestigationOutput
+
+logger = logging.getLogger(__name__)
 
 
 class MockFailureMode(str, Enum):
@@ -32,6 +37,7 @@ class MockProviderConfig:
 
     failure_mode: MockFailureMode = MockFailureMode.SUCCESS
     model_name: str = "deterministic-mock-v1"
+    demo_output_file: str = ""  # Optional path to JSON file with preconfigured output
 
 
 class MockAIProvider(AIInvestigationProvider):
@@ -58,6 +64,28 @@ class MockAIProvider(AIInvestigationProvider):
 
         if self._config.failure_mode == MockFailureMode.MALFORMED_RESPONSE:
             raise AIProviderResponseError("The mock provider returned malformed output")
+
+        # Demo mode: read preconfigured output from JSON file if configured.
+        # Only active when demo_output_file is explicitly set in MockProviderConfig.
+        if self._config.demo_output_file:
+            demo_path = Path(self._config.demo_output_file)
+            if not demo_path.is_absolute():
+                # Resolve relative demo paths from the repository root, not an
+                # arbitrary service-window working directory.
+                project_root = Path(__file__).resolve().parents[5]
+                demo_path = project_root / demo_path
+            try:
+                data = json.loads(demo_path.read_text(encoding="utf-8"))
+                return InvestigationOutput(**data)
+            except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+                logger.error(
+                    "Configured AI investigation fixture could not be loaded: %s (%s)",
+                    demo_path,
+                    type(exc).__name__,
+                )
+                raise AIProviderResponseError(
+                    "The configured AI investigation fixture is unavailable or invalid"
+                ) from exc
 
         evidence_missing = not sanitized_request.evidence
         missing_information = (

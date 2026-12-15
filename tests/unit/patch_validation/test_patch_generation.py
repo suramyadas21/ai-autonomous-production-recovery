@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import shutil
+import subprocess
 from uuid import UUID
 
 import httpx
@@ -21,6 +24,7 @@ from patch_validation.db.models import (
     PatchIdempotencyStatus,
 )
 from patch_validation.db.repositories.patch_repository import PatchProposalRepository
+from shared.models.patch import PatchStatus
 from patch_validation.db.repositories.patch_idempotency_repository import (
     PatchGenerationIdempotencyRepository,
 )
@@ -166,6 +170,96 @@ async def test_mock_provider_is_deterministic_and_returns_structured_diff():
     validate_patch_output(first, request, max_output_bytes=65536)
 
 
+def dashboard_request() -> PatchGenerationRequest:
+    project_root = Path(__file__).resolve().parents[3]
+    source = project_root / "demo" / "sample-react-app" / "src" / "lib" / "dashboard-data.mjs"
+    body = request_body()
+    body["source_context"] = [
+        {"path": "src/lib/dashboard-data.mjs", "content": source.read_text(encoding="utf-8")}
+    ]
+    return PatchGenerationRequest.model_validate(body)
+
+
+@pytest.mark.asyncio
+async def test_mock_provider_generates_null_and_undefined_dashboard_repair(tmp_path):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required to syntax-check generated JavaScript")
+    project_root = Path(__file__).resolve().parents[3]
+    sample_app = project_root / "demo" / "sample-react-app"
+    disposable_app = tmp_path / "sample-react-app"
+    shutil.copytree(sample_app, disposable_app, ignore=shutil.ignore_patterns(".git"))
+
+    generated = await MockPatchProvider().generate_patch(dashboard_request())
+    assert "Proposed change from deterministic mock" not in generated.patch_diff
+    assert "+  if (!data || !Array.isArray(data.items)) return [];" in generated.patch_diff
+    assert "+  if (!data || !Array.isArray(data.items)) return false;" in generated.patch_diff
+    assert "+  return data.items.length > 0;" in generated.patch_diff
+
+    patch_file = tmp_path / "dashboard-fix.patch"
+    patch_file.write_text(generated.patch_diff, encoding="utf-8")
+    subprocess.run(["git", "init", "--quiet"], cwd=disposable_app, check=True)
+    apply_result = subprocess.run(
+        ["git", "apply", "--ignore-whitespace", str(patch_file)], cwd=disposable_app,
+        capture_output=True, text=True,
+    )
+    assert apply_result.returncode == 0, apply_result.stderr
+
+    fixed_module = disposable_app / "src" / "lib" / "dashboard-data.mjs"
+    syntax_result = subprocess.run(
+        [node, "--check", str(fixed_module)], capture_output=True, text=True
+    )
+    assert syntax_result.returncode == 0, syntax_result.stderr
+
+    semantic_check = tmp_path / "dashboard-input-check.mjs"
+    semantic_check.write_text(
+        "import assert from 'node:assert/strict';\n"
+        "import { extractDashboardItems, isDashboardReady } from './sample-react-app/src/lib/dashboard-data.mjs';\n"
+        "for (const value of [null, undefined, {}, {items: null}]) {\n"
+        "  assert.deepEqual(extractDashboardItems(value), []);\n"
+        "  assert.equal(isDashboardReady(value), false);\n"
+        "}\n"
+        "const data = {items: [{id: '1', title: 'A', status: 'active', priority: 'high'}]};\n"
+        "assert.deepEqual(extractDashboardItems(data), data.items);\n"
+        "assert.equal(isDashboardReady(data), true);\n"
+        "assert.equal(isDashboardReady({items: []}), false);\n",
+        encoding="utf-8",
+    )
+    semantic_result = subprocess.run(
+        [node, str(semantic_check)], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert semantic_result.returncode == 0, semantic_result.stderr
+
+
+@pytest.mark.asyncio
+async def test_generated_dashboard_repair_passes_all_five_ssr_checks(tmp_path):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required to run the React SSR checks")
+    project_root = Path(__file__).resolve().parents[3]
+    sample_app = project_root / "demo" / "sample-react-app"
+    disposable_app = tmp_path / "sample-react-app"
+    shutil.copytree(sample_app, disposable_app, ignore=shutil.ignore_patterns(".git"))
+
+    generated = await MockPatchProvider().generate_patch(dashboard_request())
+    patch_file = tmp_path / "dashboard-fix.patch"
+    patch_file.write_text(generated.patch_diff, encoding="utf-8")
+    subprocess.run(["git", "init", "--quiet"], cwd=disposable_app, check=True)
+    apply_result = subprocess.run(
+        ["git", "apply", "--ignore-whitespace", str(patch_file)], cwd=disposable_app,
+        capture_output=True, text=True,
+    )
+    assert apply_result.returncode == 0, apply_result.stderr
+    result = subprocess.run(
+        [node, str(disposable_app / "test" / "render-check.mjs")],
+        cwd=disposable_app, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '"tests_run": 5' in result.stdout
+    assert '"tests_passed": 5' in result.stdout
+    assert '"tests_failed": 0' in result.stdout
+
+
 @pytest.mark.asyncio
 async def test_successful_generation_is_persisted_with_immutable_version_metadata(
     patch_client,
@@ -184,7 +278,7 @@ async def test_successful_generation_is_persisted_with_immutable_version_metadat
     assert data["patch_version"] == 1
     assert data["source_revision"] == "revision-1"
     assert data["generation_status"] == "COMPLETED"
-    assert data["status"] == "PROPOSED"
+    assert data["status"] == "AWAITING_APPROVAL"
     assert data["provider_name"] == "mock"
     assert data["model_name"] == "deterministic-mock-patch-v1"
     assert data["prompt_version"] == "mock-patch-generation-v1"
@@ -210,11 +304,77 @@ async def test_successful_generation_is_persisted_with_immutable_version_metadat
     )
     assert second.status_code == 201
     assert second.json()["patch_version"] == 2
-    assert second.json()["status"] == "PROPOSED"
+    assert second.json()["status"] == "AWAITING_APPROVAL"
     versions = await PatchProposalRepository(session).list_by_incident(INCIDENT_ID)
     assert [item.version for item in versions] == [2, 1]
     assert versions[0].parent_patch_id == versions[1].id
     assert versions[1].patch_content == data["patch_diff"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("decision", "expected_status", "followup_decision"),
+    [("APPROVE", "APPROVED", "REJECT"), ("REJECT", "REJECTED", "APPROVE")],
+)
+async def test_patch_decision_is_explicit_and_terminal(patch_client, decision, expected_status, followup_decision):
+    client, session = patch_client
+    generated = await client.post(
+        f"/api/v1/incidents/{INCIDENT_ID}/patches",
+        headers=HEADERS,
+        json=request_body(),
+    )
+    assert generated.status_code == 201
+    patch_id = generated.json()["patch_id"]
+    assert generated.json()["status"] == "AWAITING_APPROVAL"
+
+    if decision == "APPROVE":
+        patch = await PatchProposalRepository(session).get_by_id(UUID(patch_id))
+        patch.status = PatchStatus.VALIDATED
+        await session.commit()
+
+    decided = await client.post(
+        f"/api/v1/incidents/{INCIDENT_ID}/patches/{patch_id}/approval",
+        headers=HEADERS,
+        json={"decision": decision, "operator_id": "operator-1"},
+    )
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["status"] == expected_status
+
+    repeated = await client.post(
+        f"/api/v1/incidents/{INCIDENT_ID}/patches/{patch_id}/approval",
+        headers=HEADERS,
+        json={"decision": followup_decision, "operator_id": "operator-1"},
+    )
+    assert repeated.status_code == 409
+    assert repeated.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_unvalidated_patch_cannot_be_approved(patch_client):
+    client, _session = patch_client
+    generated = await client.post(
+        f"/api/v1/incidents/{INCIDENT_ID}/patches",
+        headers=HEADERS,
+        json=request_body(),
+    )
+    patch_id = generated.json()["patch_id"]
+    response = await client.post(
+        f"/api/v1/incidents/{INCIDENT_ID}/patches/{patch_id}/approval",
+        headers=HEADERS,
+        json={"decision": "APPROVE", "operator_id": "operator-1"},
+    )
+    assert response.status_code == 409
+    assert "pass validation" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_patch_decision_route_requires_service_authentication(patch_client):
+    client, _session = patch_client
+    response = await client.post(
+        f"/api/v1/incidents/{INCIDENT_ID}/patches/00000000-0000-4000-8000-000000000004/approval",
+        json={"decision": "APPROVE", "operator_id": "operator-1"},
+    )
+    assert response.status_code == 401
 
 
 @pytest.mark.asyncio

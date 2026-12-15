@@ -137,7 +137,7 @@ async def test_patch_generation_contract_from_incident_and_investigation_apis(
             assert proposal["investigation_id"] == findings["investigation_id"]
             assert proposal["source_revision"] == "contract-source-revision"
             assert proposal["generation_status"] == "COMPLETED"
-            assert proposal["status"] == "PROPOSED"
+            assert proposal["status"] == "AWAITING_APPROVAL"
             assert proposal["provider_name"] == "mock"
             assert proposal["model_name"] == "deterministic-mock-patch-v1"
             assert proposal["prompt_version"] == "mock-patch-generation-v1"

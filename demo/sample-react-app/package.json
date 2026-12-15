@@ -1,0 +1,10 @@
+{
+  "name": "sample-react-app",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Sample React app for SME 2026 auto-fix demo",
+  "dependencies": {
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0"
+  }
+}

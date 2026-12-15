@@ -2,10 +2,33 @@
 
 from __future__ import annotations
 
+import hashlib
+import uuid
+from pathlib import Path
 from typing import Any
 
 import httpx
 from pydantic import BaseModel, ValidationError
+
+
+def _record_ai_auth_diagnostic(service_key: str, base_url: str, outcome: str = "request_ready") -> None:
+    """Record safe metadata for Orchestrator-to-AI service calls."""
+    fingerprint = hashlib.sha256(service_key.encode("utf-8")).hexdigest()[:12] if service_key else "NOT CONFIGURED"
+    message = (
+        "Orchestrator-to-AI Investigation auth: "
+        f"configured={bool(service_key)} sha256_12={fingerprint} "
+        f"authorization_header_present={bool(service_key)} authorization_scheme="
+        f"{'Bearer' if service_key else 'NONE'} base_url={base_url} outcome={outcome}"
+    )
+    print(message)
+    try:
+        directory = Path.cwd() / "demo" / "run-reports"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / f"auth-fingerprint-orchestrator-ai-{uuid.uuid4().hex}.log").write_text(
+            message + "\n", encoding="utf-8", newline="\n"
+        )
+    except OSError:
+        pass
 
 
 class AIInvestigationClientError(Exception):
@@ -75,6 +98,7 @@ class AIInvestigationClient:
         if not service_key:
             raise ValueError("AI Investigation Orchestrator key is required")
         self._service_key = service_key
+        _record_ai_auth_diagnostic(service_key, self._base_url)
         self._transport = transport
         self._timeout = timeout
 
@@ -101,6 +125,11 @@ class AIInvestigationClient:
                     headers=headers,
                 )
         except httpx.HTTPError as exc:
+            _record_ai_auth_diagnostic(
+                self._service_key,
+                self._base_url,
+                f"transport_error_type={type(exc).__name__}",
+            )
             raise AIInvestigationClientError(
                 503, "AI Investigation Service unavailable"
             ) from exc
@@ -148,11 +177,19 @@ class AIInvestigationClient:
                     json=body.model_dump(mode="json"),
                 )
         except httpx.HTTPError as exc:
+            _record_ai_auth_diagnostic(
+                self._service_key,
+                self._base_url,
+                f"transport_error_type={type(exc).__name__}",
+            )
             raise AIInvestigationClientError(
                 503, "AI Investigation Service unavailable"
             ) from exc
 
         if response.status_code != 200:
+            _record_ai_auth_diagnostic(
+                self._service_key, self._base_url, f"response_status={response.status_code}"
+            )
             message = _SAFE_STATUS_MESSAGES.get(
                 response.status_code, "AI Investigation Service request failed"
             )

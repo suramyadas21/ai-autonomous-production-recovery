@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import hmac
+import hashlib
+import uuid
+from pathlib import Path
 
 from fastapi import HTTPException, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -12,10 +15,36 @@ from shared.config import get_settings
 _bearer = HTTPBearer(auto_error=False)
 
 
+def _record_orchestrator_auth_diagnostic(
+    expected_key: str, credentials: HTTPAuthorizationCredentials | None
+) -> None:
+    received_key = credentials.credentials if credentials is not None else ""
+    expected_fp = hashlib.sha256(expected_key.encode("utf-8")).hexdigest()[:12] if expected_key else "NOT CONFIGURED"
+    received_fp = hashlib.sha256(received_key.encode("utf-8")).hexdigest()[:12] if received_key else "NOT PRESENT"
+    scheme = credentials.scheme if credentials is not None else "NONE"
+    message = (
+        "Patch Validation Orchestrator auth: "
+        f"expected_configured={bool(expected_key)} expected_sha256_12={expected_fp} "
+        f"authorization_header_present={credentials is not None} authorization_scheme={scheme} "
+        f"received_sha256_12={received_fp} credential_match="
+        f"{bool(expected_key) and hmac.compare_digest(received_key, expected_key)}"
+    )
+    print(message)
+    try:
+        directory = Path.cwd() / "demo" / "run-reports"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / f"auth-fingerprint-patch-orchestrator-auth-{uuid.uuid4().hex}.log").write_text(
+            message + "\n", encoding="utf-8", newline="\n"
+        )
+    except OSError:
+        pass
+
+
 async def require_recovery_orchestrator(
     credentials: HTTPAuthorizationCredentials | None = Security(_bearer),
 ) -> None:
     configured_key = get_settings().patch_validation_recovery_orchestrator_key
+    _record_orchestrator_auth_diagnostic(configured_key, credentials)
     if not configured_key:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

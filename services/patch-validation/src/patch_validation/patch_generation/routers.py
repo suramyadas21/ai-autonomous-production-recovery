@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import JSONResponse
 
@@ -46,8 +46,16 @@ from patch_validation.patch_generation.validation import (
 from shared.config import get_settings
 from shared.contracts.errors import ErrorDetail, ErrorResponse
 from shared.models.patch import GenerationStatus, PatchStatus
+from shared.models.incident import ApprovalDecision
 
 router = APIRouter(prefix="/api/v1/incidents", tags=["patch-generation"])
+
+
+class PatchApprovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: ApprovalDecision
+    operator_id: str = Field(min_length=1, max_length=255)
 
 
 def get_investigation_record_client() -> AIInvestigationRecordClient:
@@ -524,7 +532,7 @@ async def generate_patch(
     patch.model_name = provider.model_name
     patch.prompt_version = provider.prompt_version
     patch.generation_status = GenerationStatus.COMPLETED
-    patch.status = PatchStatus.PROPOSED
+    patch.status = PatchStatus.AWAITING_APPROVAL
     patch.updated_at = datetime.now(timezone.utc)
     success_response = _response(patch, request_id, correlation_id)
     try:
@@ -600,5 +608,46 @@ async def get_patch_generation(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Patch proposal not found",
         )
+    request_id, correlation_id = _request_ids(request)
+    return _response(patch, request_id, correlation_id)
+
+
+@router.post(
+    "/{incident_id}/patches/{patch_id}/approval",
+    response_model=PatchGenerationResponse,
+    dependencies=[Depends(require_recovery_orchestrator)],
+)
+async def decide_patch_approval(
+    incident_id: uuid.UUID,
+    patch_id: uuid.UUID,
+    body: PatchApprovalRequest,
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PatchGenerationResponse:
+    """Apply an explicit, authenticated operator decision to a pending patch."""
+    patch = await PatchProposalRepository(session).get_by_id(patch_id)
+    if patch is None or patch.incident_id != incident_id:
+        raise HTTPException(status_code=404, detail="Patch proposal not found")
+    if body.decision == ApprovalDecision.APPROVE and patch.status != PatchStatus.VALIDATED:
+        raise HTTPException(
+            status_code=409,
+            detail="Patch must pass validation before it can be approved",
+        )
+    if body.decision == ApprovalDecision.REJECT and patch.status not in (
+        PatchStatus.AWAITING_APPROVAL,
+        PatchStatus.PROPOSED,
+        PatchStatus.VALIDATED,
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Patch is not awaiting an approval decision",
+        )
+
+    patch.status = (
+        PatchStatus.APPROVED
+        if body.decision == ApprovalDecision.APPROVE
+        else PatchStatus.REJECTED
+    )
+    patch.updated_at = datetime.now(timezone.utc)
     request_id, correlation_id = _request_ids(request)
     return _response(patch, request_id, correlation_id)

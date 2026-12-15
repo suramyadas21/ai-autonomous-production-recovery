@@ -25,6 +25,7 @@ for p in [
     os.path.join(BASE, "services", "recovery-orchestrator", "src"),
     os.path.join(BASE, "services", "ai-investigation", "src"),
     os.path.join(BASE, "services", "patch-validation", "src"),
+    os.path.join(BASE, "services", "validation-worker", "src"),
 ]:
     if p not in sys.path:
         sys.path.insert(0, p)

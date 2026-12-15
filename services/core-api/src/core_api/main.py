@@ -33,6 +33,7 @@ from shared.db.session import create_engine, create_engine_from_url, create_sess
 from core_api.errors import register_exception_handlers
 from core_api.middleware.request_context import RequestContextMiddleware
 from core_api.routers.incidents import router as incidents_router
+from core_api.routers.workflows import router as workflows_router
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,7 @@ register_exception_handlers(app)
 
 # Incident endpoints under /api/v1. Task 3.1–3.2.
 app.include_router(incidents_router)
+app.include_router(workflows_router)
 
 
 @app.get("/api/v1/health")

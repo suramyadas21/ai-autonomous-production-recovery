@@ -1,0 +1,34 @@
+FROM python:3.14-slim@sha256:0514bc76712d64f8bb48adcb95b1ab0d88c69fee95d62fe4c18ee948bee9b1e1
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+RUN rm -f /etc/apt/sources.list.d/* /etc/apt/sources.list \
+    && printf '%s\n' \
+       'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261120T000000Z trixie main' \
+       'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261120T000000Z trixie-security main' \
+       > /etc/apt/sources.list \
+    && apt-get -o Acquire::Check-Valid-Until=false update \
+    && apt-get install -y --no-install-recommends git=1:2.47.3-0+deb13u1 \
+    && test "$(dpkg-query -W -f='${Version}' git)" = '1:2.47.3-0+deb13u1' \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/greenfield
+COPY shared/ ./shared/
+COPY services/core-api/ ./services/core-api/
+COPY services/recovery-orchestrator/ ./services/recovery-orchestrator/
+COPY services/ai-investigation/ ./services/ai-investigation/
+COPY services/patch-validation/ ./services/patch-validation/
+COPY services/validation-worker/ ./services/validation-worker/
+COPY tests/ ./tests/
+COPY alembic/ ./alembic/
+COPY alembic.ini ./alembic.ini
+COPY services/validation-worker/requirements.lock /opt/greenfield/requirements.lock
+COPY services/validation-worker/verify_lock.py /opt/greenfield/verify_lock.py
+RUN python /opt/greenfield/verify_lock.py /opt/greenfield/requirements.lock /opt/greenfield \
+    && python -m pip install --no-cache-dir --no-deps --only-binary=:all: \
+       -r /opt/greenfield/requirements.lock \
+    && python -m pip check
+ENV PYTHONPATH=/opt/greenfield/shared/src:/opt/greenfield/services/core-api/src:/opt/greenfield/services/recovery-orchestrator/src:/opt/greenfield/services/ai-investigation/src:/opt/greenfield/services/patch-validation/src:/opt/greenfield/services/validation-worker/src
+COPY services/validation-worker/src/validation_worker/profile.py /usr/local/lib/greenfield-profile.py
+RUN printf '%s\n' '#!/usr/local/bin/python' 'import runpy; runpy.run_path("/usr/local/lib/greenfield-profile.py", run_name="__main__")' > /usr/local/bin/greenfield-validation-profile \
+    && chmod 0555 /usr/local/bin/greenfield-validation-profile
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/greenfield-validation-profile"]

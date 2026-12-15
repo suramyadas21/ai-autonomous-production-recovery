@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import re
 import uuid
 from collections.abc import AsyncGenerator
 from datetime import datetime, timedelta, timezone
@@ -40,6 +42,30 @@ from shared.config import get_settings
 
 
 router = APIRouter(prefix="/api/v1/incidents", tags=["investigations"])
+logger = logging.getLogger(__name__)
+_SAFE_DRIVER_CODE = re.compile(r"[A-Za-z0-9_]{1,32}\Z")
+
+
+def _database_diagnostic(exc: Exception) -> tuple[str, str, str]:
+    """Return exception metadata without formatting SQL or driver messages."""
+    driver_exc = getattr(exc, "orig", exc)
+    driver_class = type(driver_exc).__name__
+    driver_code = "unavailable"
+    for attribute in ("sqlite_errorname", "sqlstate", "pgcode"):
+        value = getattr(driver_exc, attribute, None)
+        if isinstance(value, str) and _SAFE_DRIVER_CODE.fullmatch(value):
+            driver_code = value
+            break
+    if driver_code == "unavailable":
+        value = getattr(driver_exc, "sqlite_errorcode", None)
+        if type(value) is int:
+            driver_code = f"SQLITE_{value}"
+    return type(exc).__name__, driver_class, driver_code
+
+
+def _safe_log_id(value: str) -> str:
+    """Keep untrusted request identifiers from injecting log content."""
+    return value if re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", value) else "invalid"
 
 
 def _request_fingerprint(incident_id: uuid.UUID, body: InvestigationRequest) -> str:
@@ -172,7 +198,18 @@ async def investigate_incident(
             await idempotency_repository.attach_attempt(idempotency_record, attempt.id)
         # Durable before any provider construction or invocation.
         await session.commit()
-    except Exception:
+    except Exception as exc:
+        exception_class, driver_class, driver_code = _database_diagnostic(exc)
+        logger.error(
+            "Investigation persistence diagnostic request_id=%s correlation_id=%s "
+            "stage=attempt_recording exception_class=%s driver_exception_class=%s "
+            "driver_error_code=%s",
+            _safe_log_id(request_id),
+            _safe_log_id(correlation_id),
+            exception_class,
+            driver_class,
+            driver_code,
+        )
         await session.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

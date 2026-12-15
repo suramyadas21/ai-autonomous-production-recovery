@@ -140,6 +140,13 @@ class SourceSnapshot:
     path: Path
     _temporary_directory: tempfile.TemporaryDirectory[str]
 
+    def verify_integrity(self) -> bool:
+        """Check that the disposable tree still matches its recorded digest."""
+        try:
+            return self.path.is_dir() and _snapshot_digest(self.path) == self.digest
+        except (OSError, SourceSnapshotError, ValueError):
+            return False
+
     def cleanup(self) -> None:
         try:
             self._temporary_directory.cleanup()

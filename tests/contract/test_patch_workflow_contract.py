@@ -168,7 +168,7 @@ async def test_patch_proposal_contract_runs_through_authenticated_orchestrator(
             assert proposal["patch_version"] == 1
             assert proposal["source_revision"] == "patch-flow-source-rev"
             assert proposal["generation_status"] == "COMPLETED"
-            assert proposal["status"] == "PROPOSED"
+            assert proposal["status"] == "AWAITING_APPROVAL"
             assert proposal["provider_name"] == "mock"
             assert proposal["request_id"] == "patch-flow-generation-request"
             assert proposal["correlation_id"] == "patch-flow-correlation"

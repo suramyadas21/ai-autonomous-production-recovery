@@ -144,3 +144,37 @@ async def test_mock_provider_explicit_malformed_response_failure():
 
     with pytest.raises(AIProviderResponseError):
         await provider.investigate(make_input())
+
+
+@pytest.mark.asyncio
+async def test_mock_provider_returns_known_react_fixture():
+    provider = MockAIProvider(
+        MockProviderConfig(
+            demo_output_file="demo/sample-react-app/investigation-findings.json"
+        )
+    )
+
+    result = await provider.investigate(make_input(evidence={"component": "Dashboard"}))
+
+    assert "Missing null/undefined guards" in result.probable_root_cause
+    assert "extractDashboardItems(data)" in result.findings[0]
+    assert result.relevant_files == [
+        "src/lib/dashboard-data.mjs",
+        "src/components/Dashboard.mjs",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fixture_content", [None, "not-json", '{"confidence": 5}'])
+async def test_mock_provider_fails_clearly_for_missing_or_invalid_configured_fixture(
+    tmp_path, fixture_content, caplog
+):
+    fixture = tmp_path / "investigation.json"
+    if fixture_content is not None:
+        fixture.write_text(fixture_content, encoding="utf-8")
+    provider = MockAIProvider(MockProviderConfig(demo_output_file=str(fixture)))
+
+    with pytest.raises(AIProviderResponseError, match="configured AI investigation fixture"):
+        await provider.investigate(make_input(evidence={"component": "Dashboard"}))
+
+    assert "Configured AI investigation fixture could not be loaded" in caplog.text

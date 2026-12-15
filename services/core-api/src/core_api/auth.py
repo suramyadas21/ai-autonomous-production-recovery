@@ -24,7 +24,10 @@ with JWT/OAuth2 without touching the router or business logic.
 
 from __future__ import annotations
 
+import hashlib
+import uuid
 from enum import Enum
+from pathlib import Path
 
 from fastapi import HTTPException, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -53,6 +56,35 @@ class AuthenticatedUser:
 
 
 _bearer = HTTPBearer(auto_error=False)
+
+
+def _record_orchestrator_auth_diagnostic(received_key: str, user: "AuthenticatedUser | None") -> None:
+    """Record service-key matching evidence without logging either key."""
+    import os
+
+    configured = os.environ.get("CORE_API_KEY_RECOVERY_ORCHESTRATOR", "")
+    expected_key, separator, expected_role = configured.partition(":")
+    expected_fp = hashlib.sha256(expected_key.encode("utf-8")).hexdigest()[:12] if expected_key else "NOT CONFIGURED"
+    credential_fp = hashlib.sha256(configured.encode("utf-8")).hexdigest()[:12] if configured else "NOT CONFIGURED"
+    received_fp = hashlib.sha256(received_key.encode("utf-8")).hexdigest()[:12] if received_key else "NOT PRESENT"
+    message = (
+        "Core API Orchestrator service auth: "
+        f"expected_configured={bool(expected_key and separator and expected_role)} "
+        f"expected_sha256_12={expected_fp} configured_credential_sha256_12={credential_fp} "
+        f"role_valid={expected_role.lower() in {role.value for role in UserRole}} received_sha256_12={received_fp} "
+        f"credential_match={bool(expected_key) and expected_key == received_key} "
+        "authorization_header_present=" + str(bool(received_key)) + " authorization_scheme=Bearer "
+        f"authenticated_role={user.role.value if user else 'NONE'}"
+    )
+    print(message)
+    try:
+        directory = Path.cwd() / "demo" / "run-reports"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / f"auth-fingerprint-core-api-orchestrator-auth-{uuid.uuid4().hex}.log").write_text(
+            message + "\n", encoding="utf-8", newline="\n"
+        )
+    except OSError:
+        pass
 
 
 def _get_key_map() -> dict[str, AuthenticatedUser]:
@@ -114,6 +146,7 @@ async def get_authenticated_user(
 
     key_map = _get_key_map()
     user = key_map.get(credentials.credentials)
+    _record_orchestrator_auth_diagnostic(credentials.credentials, user)
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

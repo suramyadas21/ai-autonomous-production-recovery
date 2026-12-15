@@ -14,9 +14,13 @@ Task 3.7. Requirements R1 AC1-5, R12 AC1-5.
 from __future__ import annotations
 
 import pytest
+from datetime import datetime, timedelta, timezone
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.contract.conftest import ADMIN_HEADERS, OPERATOR_HEADERS
+from core_api.db.models import Incident
+from shared.models.workflow import ExecutionMode, WorkflowState
 
 VALID_BODY = {
     "application_name": "demo-web-app",
@@ -39,6 +43,23 @@ async def test_create_incident_returns_201(api_client: AsyncClient):
     assert "incident_id" in data
     assert data["status"] == "CREATED"
     assert data["message"] == "Incident created successfully"
+
+
+@pytest.mark.asyncio
+async def test_demo_operator_key_authenticates_as_operator(
+    api_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    """The configured SME demo key is accepted for operator-only incident creation."""
+    demo_key = "test-operator-key-sme-2026-demo"
+    monkeypatch.setenv("CORE_API_TEST_OPERATOR_KEY", demo_key)
+
+    response = await api_client.post(
+        "/api/v1/incidents",
+        json=VALID_BODY,
+        headers={"Authorization": f"Bearer {demo_key}"},
+    )
+
+    assert response.status_code == 201
 
 
 @pytest.mark.asyncio
@@ -167,6 +188,40 @@ async def test_list_incidents_includes_created_incident(api_client: AsyncClient)
 
 
 @pytest.mark.asyncio
+async def test_list_incidents_returns_newest_creation_timestamp_first(
+    api_client: AsyncClient, test_db_session: AsyncSession
+):
+    """Default and status-filtered lists order by creation time descending."""
+    now = datetime.now(timezone.utc)
+    incidents = [
+        Incident(
+            application_name=name,
+            environment="local",
+            error_type="rendering_failure",
+            error_message="Test incident",
+            source="frontend",
+            status=WorkflowState.CREATED,
+            execution_mode=ExecutionMode.HUMAN_APPROVED,
+            created_at=now + timedelta(seconds=offset),
+        )
+        for name, offset in (("oldest", -20), ("newest", 20), ("middle", 0))
+    ]
+    test_db_session.add_all(incidents)
+    await test_db_session.flush()
+    expected_order = [str(item.id) for item in (incidents[1], incidents[2], incidents[0])]
+
+    response = await api_client.get("/api/v1/incidents", headers=OPERATOR_HEADERS)
+    assert response.status_code == 200
+    assert [item["incident_id"] for item in response.json()["incidents"]] == expected_order
+
+    filtered = await api_client.get(
+        "/api/v1/incidents?status_filter=CREATED", headers=OPERATOR_HEADERS
+    )
+    assert filtered.status_code == 200
+    assert [item["incident_id"] for item in filtered.json()["incidents"]] == expected_order
+
+
+@pytest.mark.asyncio
 async def test_list_incidents_requires_auth(api_client: AsyncClient):
     """Unauthenticated list request returns 401."""
     resp = await api_client.get("/api/v1/incidents")
@@ -205,6 +260,33 @@ async def test_get_incident_returns_full_detail(api_client: AsyncClient):
     assert "created_at" in data
     assert "updated_at" in data
     assert "request_id" in data
+
+
+@pytest.mark.asyncio
+async def test_incident_evidence_is_persisted_and_returned_in_detail(api_client: AsyncClient):
+    evidence = {
+        "component": "Dashboard",
+        "trigger": "null API response on initial render",
+        "affected_version": "1.0.0",
+    }
+    create_response = await api_client.post(
+        "/api/v1/incidents",
+        json={**VALID_BODY, "evidence": evidence},
+        headers=OPERATOR_HEADERS,
+    )
+    assert create_response.status_code == 201
+    incident_id = create_response.json()["incident_id"]
+
+    detail_response = await api_client.get(
+        f"/api/v1/incidents/{incident_id}", headers=OPERATOR_HEADERS
+    )
+
+    assert detail_response.status_code == 200
+    assert detail_response.json()["evidence"] == [{
+        "evidence_type": "metadata",
+        "evidence_reference": "inline",
+        "evidence_metadata": evidence,
+    }]
 
 
 @pytest.mark.asyncio

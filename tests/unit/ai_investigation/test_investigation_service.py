@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -500,6 +501,52 @@ async def test_attempt_persistence_failure_prevents_provider_invocation(
     assert response.status_code == 500
     assert "synthetic-database-secret" not in response.text
     assert called is False
+
+
+@pytest.mark.asyncio
+async def test_attempt_persistence_diagnostic_is_sanitized_and_includes_safe_driver_code(
+    monkeypatch, investigation_client: AsyncClient, caplog
+):
+    class SQLiteDriverError(Exception):
+        sqlite_errorcode = 19
+        sqlite_errorname = "SQLITE_CONSTRAINT"
+
+    async def fail_start(self, **kwargs):
+        from sqlalchemy.exc import IntegrityError
+
+        raise IntegrityError(
+            "INSERT contains RAW_SQL_SENTINEL",
+            {"parameter": "RAW_PARAMETER_SENTINEL"},
+            SQLiteDriverError("RAW_DRIVER_MESSAGE_SENTINEL"),
+        )
+
+    monkeypatch.setattr(
+        "ai_investigation.routers.InvestigationAttemptRepository.start", fail_start
+    )
+    headers = auth_headers(
+        **{
+            "X-Request-ID": "diagnostic-request-1",
+            "X-Correlation-ID": "diagnostic-correlation-1",
+        }
+    )
+
+    with caplog.at_level(logging.ERROR, logger="ai_investigation.routers"):
+        response = await investigation_client.post(
+            f"/api/v1/incidents/{INCIDENT_ID}/investigations",
+            json=investigation_request_body(),
+            headers=headers,
+        )
+
+    assert response.status_code == 500
+    assert "diagnostic-request-1" in caplog.text
+    assert "diagnostic-correlation-1" in caplog.text
+    assert "stage=attempt_recording" in caplog.text
+    assert "exception_class=IntegrityError" in caplog.text
+    assert "driver_exception_class=SQLiteDriverError" in caplog.text
+    assert "driver_error_code=SQLITE_CONSTRAINT" in caplog.text
+    assert "RAW_SQL_SENTINEL" not in caplog.text
+    assert "RAW_PARAMETER_SENTINEL" not in caplog.text
+    assert "RAW_DRIVER_MESSAGE_SENTINEL" not in caplog.text
 
 
 @pytest.mark.asyncio

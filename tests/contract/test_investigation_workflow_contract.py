@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
 import httpx
 import pytest
@@ -12,9 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 
 from ai_investigation.main import app as ai_investigation_app
-from ai_investigation.providers.mock import MockAIProvider
+from ai_investigation.providers.mock import MockAIProvider, MockProviderConfig
 from ai_investigation.routers import _get_session as ai_get_session
 from core_api.main import app as core_api_app
+import core_api.routers.workflows as core_workflows
+from core_api.clients.recovery_orchestrator import (
+    RecoveryOrchestratorClient as RealCoreOrchestratorClient,
+)
 from recovery_orchestrator.clients.ai_investigation import (
     AIInvestigationClient as RealAIInvestigationClient,
 )
@@ -56,9 +61,17 @@ async def test_core_orchestrator_ai_investigation_workflow_contract(
     import recovery_orchestrator.investigation_dispatch as dispatch_module
 
     tracked_providers: list[MockAIProvider] = []
+    fixture_path = (
+        Path(__file__).resolve().parents[2]
+        / "demo"
+        / "sample-react-app"
+        / "investigation-findings.json"
+    )
 
     def create_tracked_mock_provider(_settings):
-        provider = MockAIProvider()
+        provider = MockAIProvider(
+            MockProviderConfig(demo_output_file=str(fixture_path))
+        )
         tracked_providers.append(provider)
         return provider
 
@@ -83,6 +96,13 @@ async def test_core_orchestrator_ai_investigation_workflow_contract(
             transport=ASGITransport(app=ai_investigation_app),
         ),
     )
+    monkeypatch.setattr(
+        core_workflows,
+        "RecoveryOrchestratorClient",
+        lambda **kwargs: RealCoreOrchestratorClient(
+            **kwargs, transport=ASGITransport(app=recovery_orchestrator_app)
+        ),
+    )
 
     try:
         create_response = await api_client.post(
@@ -100,13 +120,9 @@ async def test_core_orchestrator_ai_investigation_workflow_contract(
                 "error_message": "Dashboard failed to render",
                 "source": "frontend",
                 "evidence": {
-                    "events": [
-                        {
-                            "level": "error",
-                            "message": "Dashboard render failed",
-                            "requestId": "evidence-request-77",
-                        }
-                    ]
+                    "component": "Dashboard",
+                    "trigger": "null API response on initial render",
+                    "affected_version": "1.0.0",
                 },
             },
         )
@@ -114,51 +130,48 @@ async def test_core_orchestrator_ai_investigation_workflow_contract(
         incident_id = create_response.json()["incident_id"]
 
         workflow_headers = {
-            "Authorization": f"Bearer {ORCHESTRATOR_WORKFLOW_KEY}",
+            "Authorization": f"Bearer {CORE_SERVICE_KEY}",
             "Idempotency-Key": "workflow-investigation-attempt-1",
             "X-Request-ID": "workflow-request-77",
             "X-Correlation-ID": "workflow-correlation-77",
         }
-        async with httpx.AsyncClient(
-            transport=ASGITransport(app=recovery_orchestrator_app),
-            base_url="http://recovery-orchestrator.test",
-        ) as orchestrator_client:
-            workflow_response = await orchestrator_client.post(
-                f"/api/v1/incidents/{incident_id}/investigations",
-                headers=workflow_headers,
-                json={"source_revision": "revision-workflow-1"},
-            )
+        workflow_response = await api_client.post(
+            f"/api/v1/incidents/{incident_id}/investigations",
+            headers=workflow_headers,
+            json={"source_revision": "revision-workflow-1"},
+        )
 
-            assert workflow_response.status_code == 200, workflow_response.text
-            findings = workflow_response.json()
-            assert findings["incident_id"] == incident_id
-            assert findings["provider_name"] == "mock"
-            assert findings["probable_root_cause"]
-            assert findings["findings"]
-            assert findings["recommended_actions"]
-            assert findings["request_id"] == "workflow-request-77"
-            assert findings["correlation_id"] == "workflow-correlation-77"
-            assert workflow_response.headers["x-request-id"] == "workflow-request-77"
-            assert workflow_response.headers["x-correlation-id"] == "workflow-correlation-77"
+        assert workflow_response.status_code == 200, workflow_response.text
+        findings = workflow_response.json()
+        assert findings["incident_id"] == incident_id
+        assert findings["provider_name"] == "mock"
+        assert "Missing null/undefined guards" in findings["probable_root_cause"]
+        assert findings["probable_root_cause"]
+        assert findings["findings"]
+        assert findings["recommended_actions"]
+        assert findings["request_id"] == "workflow-request-77"
+        assert findings["correlation_id"] == "workflow-correlation-77"
+        assert workflow_response.headers["x-request-id"] == "workflow-request-77"
+        assert workflow_response.headers["x-correlation-id"] == "workflow-correlation-77"
 
-            replay_response = await orchestrator_client.post(
-                f"/api/v1/incidents/{incident_id}/investigations",
-                headers=workflow_headers,
-                json={"source_revision": "revision-workflow-1"},
-            )
-            assert replay_response.status_code == 200
-            assert replay_response.json()["investigation_id"] == findings["investigation_id"]
+        replay_response = await api_client.post(
+            f"/api/v1/incidents/{incident_id}/investigations",
+            headers=workflow_headers,
+            json={"source_revision": "revision-workflow-1"},
+        )
+        assert replay_response.status_code == 200
+        assert replay_response.json()["investigation_id"] == findings["investigation_id"]
 
-            missing_response = await orchestrator_client.post(
-                "/api/v1/incidents/9a000000-0000-4000-8000-000000000099/investigations",
-                headers={
-                    **workflow_headers,
-                    "Idempotency-Key": "workflow-investigation-missing-incident",
-                    "X-Request-ID": "missing-request",
-                    "X-Correlation-ID": "missing-correlation",
-                },
-                json={},
-            )
+        missing_response = await api_client.post(
+            "/api/v1/incidents/9a000000-0000-4000-8000-000000000099/investigations",
+            headers={
+                **workflow_headers,
+                "Idempotency-Key": "workflow-investigation-missing-incident",
+                "X-Request-ID": "missing-request",
+                "X-Correlation-ID": "missing-correlation",
+            },
+            json={},
+        )
 
         assert missing_response.status_code == 404
         assert missing_response.json() == {
@@ -174,8 +187,8 @@ async def test_core_orchestrator_ai_investigation_workflow_contract(
         serialized_provider_evidence = json.dumps(
             provider_input.evidence, sort_keys=True
         )
-        assert "Dashboard render failed" in serialized_provider_evidence
-        assert "evidence-request-77" in serialized_provider_evidence
+        assert "null API response on initial render" in serialized_provider_evidence
+        assert "Dashboard" in serialized_provider_evidence
         assert "revision-workflow-1" == provider_input.source_revision
     finally:
         ai_investigation_app.dependency_overrides.clear()

@@ -1,0 +1,32 @@
+{
+  "probable_root_cause": "Missing null/undefined guards in dashboard-data.mjs utility functions cause TypeError when React Dashboard component calls extractDashboardItems() and isDashboardReady() with null data during initial render, leading to component unmount and blank page",
+  "confidence": 0.85,
+  "findings": [
+    "extractDashboardItems(data) on line 14 accesses data.items without null check",
+    "isDashboardReady(data) on line 26 accesses data.items without null check",
+    "Dashboard component in src/components/Dashboard.mjs calls both functions immediately on render",
+    "When API data is null (loading state or fetch failure), both functions throw TypeError",
+    "React error boundary unmounts component on throw, resulting in blank page",
+    "getDashboardSummary() already has correct null guard (line 36-38) and does not crash"
+  ],
+  "recommended_actions": [
+    "Add null/undefined guard to extractDashboardItems() - return empty array [] when data is falsy",
+    "Add null/undefined guard to isDashboardReady() - return false when data is falsy",
+    "Verify Dashboard component gracefully handles empty items array in loading state",
+    "Add SSR test coverage for null data scenarios"
+  ],
+  "relevant_files": [
+    "src/lib/dashboard-data.mjs",
+    "src/components/Dashboard.mjs"
+  ],
+  "potential_risks": [
+    "Patch must preserve existing behavior for valid (non-null) data",
+    "Return types must remain consistent - extractDashboardItems returns array, isDashboardReady returns boolean",
+    "Other code may depend on current function signatures"
+  ],
+  "missing_information": [],
+  "requires_human_review": false,
+  "provider_name": "mock",
+  "model_name": "demo-investigation-v1",
+  "prompt_version": "sme-2026-demo-v1"
+}
