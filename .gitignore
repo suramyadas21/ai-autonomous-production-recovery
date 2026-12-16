@@ -185,3 +185,17 @@ password.txt
 **/password.txt
 token.txt
 **/token.txt
+
+# Local submission package and generated demo reports
+/submission/SME-2026-Final/
+/demo/run-reports/
+
+# Obsolete demo troubleshooting scripts
+/demo/fix_copy_app.py
+/demo/fix_unicode.py
+/demo/force_clean.py
+/demo/start_services.before-venv.cmd
+/demo/get_pytest_tail.cmd
+/demo/count_lines.cmd
+/demo/wait_and_read.cmd
+/demo/test_npm_fast.cmd
